@@ -301,13 +301,27 @@ static cairo_surface_t *load_thumbnail(gchar *file_name, gchar *file_uri, time_t
 
 /* This library's public API */
 gboolean load_thumbnail_from_cache(file_t *file, unsigned width, unsigned height, thumbnail_persist_mode_t persist_mode, char *special_thumbnail_directory) {
+	GTimer *cache_timer = NULL;
+	if(g_getenv("PQIV_EXIT_AFTER_THUMBNAILS")) {
+		cache_timer = g_timer_new();
+		g_print("[CACHE] Checking cache for: %s\n", file->display_name);
+	}
+
 	if(persist_mode == THUMBNAILS_PERSIST_OFF) {
+		if(cache_timer) {
+			g_print("[CACHE] Cache disabled for: %s\n", file->display_name);
+			g_timer_destroy(cache_timer);
+		}
 		return FALSE;
 	}
 
 	// Obtain a local path to the file
 	gchar *local_filename = get_local_filename(file);
 	if(!local_filename) {
+		if(cache_timer) {
+			g_print("[CACHE] No local filename for: %s\n", file->display_name);
+			g_timer_destroy(cache_timer);
+		}
 		return FALSE;
 	}
 	const gchar *multi_page_suffix = get_multi_page_suffix(file);
@@ -362,6 +376,10 @@ gboolean load_thumbnail_from_cache(file_t *file, unsigned width, unsigned height
 					g_free(local_filename);
 					g_free(file_uri);
 					g_free(md5_filename);
+					if(cache_timer) {
+						g_print("[CACHE] Found in cache for: %s (%.3f seconds)\n", file->display_name, g_timer_elapsed(cache_timer, NULL));
+						g_timer_destroy(cache_timer);
+					}
 					return TRUE;
 				}
 			}
@@ -403,6 +421,10 @@ gboolean load_thumbnail_from_cache(file_t *file, unsigned width, unsigned height
 					g_free(md5_basename);
 					g_free(local_filename);
 					g_free(shared_thumbnail_directory);
+					if(cache_timer) {
+						g_print("[CACHE] Found in shared cache for: %s (%.3f seconds)\n", file->display_name, g_timer_elapsed(cache_timer, NULL));
+						g_timer_destroy(cache_timer);
+					}
 					return TRUE;
 				}
 			}
@@ -417,6 +439,10 @@ gboolean load_thumbnail_from_cache(file_t *file, unsigned width, unsigned height
 	g_free(shared_thumbnail_directory);
 	g_free(local_filename);
 
+	if(cache_timer) {
+		g_print("[CACHE] Not found in cache for: %s (%.3f seconds)\n", file->display_name, g_timer_elapsed(cache_timer, NULL));
+		g_timer_destroy(cache_timer);
+	}
 	return FALSE;
 }
 

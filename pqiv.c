@@ -2486,6 +2486,11 @@ gboolean image_loader_load_single(BOSNode *node, gboolean called_from_main) {/*{
 	}
 
 	GError *error_pointer = NULL;
+	GTimer *load_timer = NULL;
+	if(g_getenv("PQIV_EXIT_AFTER_THUMBNAILS")) {
+		load_timer = g_timer_new();
+		g_print("[IMAGE LOAD] Starting load for: %s\n", file->display_name);
+	}
 
 	if(file->file_type->load_fn != NULL) {
 		// Create an input stream for the image to be loaded
@@ -2498,6 +2503,11 @@ gboolean image_loader_load_single(BOSNode *node, gboolean called_from_main) {/*{
 			g_mutex_unlock(&file->lock);
 			g_object_unref(data);
 		}
+	}
+
+	if(load_timer) {
+		g_print("[IMAGE LOAD] Completed load for: %s (%.3f seconds)\n", file->display_name, g_timer_elapsed(load_timer, NULL));
+		g_timer_destroy(load_timer);
 	}
 
 	if(file->is_loaded) {
@@ -2599,6 +2609,11 @@ gboolean image_loader_load_single(BOSNode *node, gboolean called_from_main) {/*{
 }/*}}}*/
 #ifndef CONFIGURED_WITHOUT_MONTAGE_MODE
 void image_loader_create_thumbnail(file_t *file) {/*{{{*/
+	GTimer *timer = NULL;
+	if(g_getenv("PQIV_EXIT_AFTER_THUMBNAILS")) {
+		timer = g_timer_new();
+		g_print("[THUMBNAIL] Generating thumbnail for: %s\n", file->display_name);
+	}
 	const double scale_level_w = option_thumbnails.width * 1.0 / file->width;
 	const double scale_level_h = option_thumbnails.height * 1.0 / file->height;
 	double scale_level = scale_level_w > scale_level_h ? scale_level_h : scale_level_w;
@@ -2651,6 +2666,10 @@ void image_loader_create_thumbnail(file_t *file) {/*{{{*/
 
 	cairo_destroy(cr);
 	file->thumbnail = surf;
+	if(timer) {
+		g_print("[THUMBNAIL] Completed thumbnail for: %s (%.3f seconds)\n", file->display_name, g_timer_elapsed(timer, NULL));
+		g_timer_destroy(timer);
+	}
 }/*}}}*/
 #endif
 void image_generate_prerendered_view(file_t *file, gboolean force, double scale_level) {/*{{{*/
@@ -2729,6 +2748,26 @@ gpointer image_loader_thread(gpointer user_data) {/*{{{*/
 			if(!FILE(node)->thumbnail && (option_thumbnails.enabled || application_mode == MONTAGE) && option_thumbnails.persist != THUMBNAILS_PERSIST_OFF) {
 				if(load_thumbnail_from_cache(FILE(node), option_thumbnails.width, option_thumbnails.height, option_thumbnails.persist, option_thumbnails.special_thumbnail_directory) == TRUE) {
 					// Loading the thumbnail succeeded. We may break here.
+
+					// Check if we should exit after all thumbnails are loaded (for profiling)
+					if(g_getenv("PQIV_EXIT_AFTER_THUMBNAILS")) {
+						gboolean all_thumbnails_loaded = TRUE;
+						unsigned int total_files = bostree_node_count(file_tree);
+						for(unsigned int i = 0; i < total_files; i++) {
+							BOSNode *check_node = bostree_select(file_tree, i);
+							if(check_node && !FILE(check_node)->thumbnail) {
+								all_thumbnails_loaded = FALSE;
+								break;
+							}
+						}
+						if(all_thumbnails_loaded) {
+							g_print("[THUMBNAIL] All thumbnails loaded (from cache). Exiting.\n");
+							bostree_node_weak_unref(file_tree, node);
+							D_UNLOCK(file_tree);
+							exit(0);
+						}
+					}
+
 					bostree_node_weak_unref(file_tree, node);
 					D_UNLOCK(file_tree);
 
@@ -2817,6 +2856,25 @@ gpointer image_loader_thread(gpointer user_data) {/*{{{*/
 					}
 				}
 			}
+
+			// Check if we should exit after all thumbnails are loaded (for profiling)
+			if(g_getenv("PQIV_EXIT_AFTER_THUMBNAILS")) {
+				gboolean all_thumbnails_loaded = TRUE;
+				unsigned int total_files = bostree_node_count(file_tree);
+				for(unsigned int i = 0; i < total_files; i++) {
+					BOSNode *check_node = bostree_select(file_tree, i);
+					if(check_node && !FILE(check_node)->thumbnail) {
+						all_thumbnails_loaded = FALSE;
+						break;
+					}
+				}
+				if(all_thumbnails_loaded) {
+					g_print("[THUMBNAIL] All thumbnails loaded. Exiting.\n");
+					D_UNLOCK(file_tree);
+					exit(0);
+				}
+			}
+
 			D_UNLOCK(file_tree);
 #endif
 			if(node == current_file_node) {
