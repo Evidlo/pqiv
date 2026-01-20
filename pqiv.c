@@ -2475,6 +2475,10 @@ file_t *image_loader_duplicate_file(file_t *file, gchar *custom_file_name, gchar
 
 	return new_file;
 }/*}}}*/
+void image_loader_load_single_for_thumbnail(BOSNode *node) {/*{{{*/
+	FILE(node)->file_flags |= FILE_FLAGS_LOAD_AS_THUMBNAIL;
+	image_loader_load_single(node, FALSE);
+}/*}}}*/
 gboolean image_loader_load_single(BOSNode *node, gboolean called_from_main) {/*{{{*/
 	// Sanity check
 	assert(bostree_node_weak_unref(file_tree, bostree_node_weak_ref(node)) != NULL);
@@ -2492,14 +2496,19 @@ gboolean image_loader_load_single(BOSNode *node, gboolean called_from_main) {/*{
 		g_print("[IMAGE LOAD] Starting load for: %s\n", file->display_name);
 	}
 
-	if(file->file_type->load_fn != NULL) {
+	if (file->file_type->load_fn != NULL) {
 		// Create an input stream for the image to be loaded
 		GInputStream *data = image_loader_stream_file(file, &error_pointer);
 
-		if(data) {
+		if (data) {
 			// Let the file type handler handle the details
 			g_mutex_lock(&file->lock);
-			file->file_type->load_fn(file, data, &error_pointer);
+			if ((file->file_flags & FILE_FLAGS_LOAD_AS_THUMBNAIL) && file->file_type->thumbnail_load_fn) {
+				file->file_type->thumbnail_load_fn(file, data, &error_pointer);
+			} else {
+				file->file_type->load_fn(file, data, &error_pointer);
+			}
+			file->file_flags &= ~FILE_FLAGS_LOAD_AS_THUMBNAIL;
 			g_mutex_unlock(&file->lock);
 			g_object_unref(data);
 		}
@@ -2779,6 +2788,12 @@ gpointer image_loader_thread(gpointer user_data) {/*{{{*/
 			D_UNLOCK(file_tree);
 		}
 		#endif
+
+		if (!FILE(node)->thumbnail && (option_thumbnails.enabled || application_mode == MONTAGE)) {
+			FILE(node)->file_flags |= FILE_FLAGS_LOAD_AS_THUMBNAIL;
+			FILE(node)->thumbnail_width = option_thumbnails.width;
+			FILE(node)->thumbnail_height = option_thumbnails.height;
+		}
 
 		// It is a hard decision whether to first load the new image or whether
 		// to GC the old ones first: The former minimizes I/O for multi-page
