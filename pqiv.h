@@ -94,6 +94,10 @@ struct _file {
 #ifndef CONFIGURED_WITHOUT_MONTAGE_MODE
 	// Cached thumbnail
 	cairo_surface_t *thumbnail;
+
+	// Desired thumbnail size if currently loading for a thumbnail
+	guint thumbnail_width;
+	guint thumbnail_height;
 #endif
 
 	// Lock to prevent multiple threads from accessing the backend at the same

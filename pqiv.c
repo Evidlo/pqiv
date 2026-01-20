@@ -2488,6 +2488,15 @@ gboolean image_loader_load_single(BOSNode *node, gboolean called_from_main) {/*{
 	GError *error_pointer = NULL;
 
 	if(file->file_type->load_fn != NULL) {
+		// Set thumbnail dimensions if in montage mode
+		if (application_mode == MONTAGE) {
+			file->thumbnail_width = option_thumbnails.width;
+			file->thumbnail_height = option_thumbnails.height;
+		} else {
+			file->thumbnail_width = 0;
+			file->thumbnail_height = 0;
+		}
+
 		// Create an input stream for the image to be loaded
 		GInputStream *data = image_loader_stream_file(file, &error_pointer);
 

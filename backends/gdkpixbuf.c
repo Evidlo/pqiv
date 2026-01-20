@@ -115,57 +115,82 @@ gboolean file_type_gdkpixbuf_load_destroy_old_image_callback(gpointer old_surfac
 void file_type_gdkpixbuf_load(file_t *file, GInputStream *data, GError **error_pointer) {/*{{{*/
 	file_private_data_gdkpixbuf_t *private = (file_private_data_gdkpixbuf_t *)file->private;
 	GdkPixbufAnimation *pixbuf_animation = NULL;
+	GdkPixbuf *pixbuf = NULL; // Declare pixbuf here
 
-	#if (GDK_PIXBUF_MAJOR > 2 || (GDK_PIXBUF_MAJOR == 2 && GDK_PIXBUF_MINOR >= 28))
-		pixbuf_animation = gdk_pixbuf_animation_new_from_stream(data, image_loader_cancellable, error_pointer);
-	#else
-		#define IMAGE_LOADER_BUFFER_SIZE (1024 * 512)
+	if (file->thumbnail_width > 0 && file->thumbnail_height > 0) {
+		// Load image at thumbnail scale
+		pixbuf = gdk_pixbuf_new_from_stream_at_scale(
+			data,
+			file->thumbnail_width,
+			file->thumbnail_height,
+			TRUE, // preserve_aspect_ratio
+			image_loader_cancellable,
+			error_pointer
+		);
+		if (pixbuf == NULL) {
+			// Error loading scaled pixbuf, try full resolution
+			// Reset error_pointer and proceed with full load if needed
+			if (*error_pointer) {
+				g_error_free(*error_pointer);
+				*error_pointer = NULL;
+			}
+		} else {
+			// Successfully loaded scaled pixbuf, skip animation logic
+		}
+	}
 
-		GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
-		guchar *buffer = g_malloc(IMAGE_LOADER_BUFFER_SIZE);
-		while(TRUE) {
-			gssize bytes_read = g_input_stream_read(data, buffer, IMAGE_LOADER_BUFFER_SIZE, image_loader_cancellable, error_pointer);
-			if(bytes_read == 0) {
-				// All OK, finish the image loader
-				gdk_pixbuf_loader_close(loader, error_pointer);
-				pixbuf_animation = gdk_pixbuf_loader_get_animation(loader);
-				if(pixbuf_animation != NULL) {
-					g_object_ref(pixbuf_animation); // see above
+	if (pixbuf == NULL) { // If not loaded scaled, or scaled load failed, try regular load
+		#if (GDK_PIXBUF_MAJOR > 2 || (GDK_PIXBUF_MAJOR == 2 && GDK_PIXBUF_MINOR >= 28))
+			pixbuf_animation = gdk_pixbuf_animation_new_from_stream(data, image_loader_cancellable, error_pointer);
+		#else
+			#define IMAGE_LOADER_BUFFER_SIZE (1024 * 512)
+
+			GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
+			guchar *buffer = g_malloc(IMAGE_LOADER_BUFFER_SIZE);
+			while(TRUE) {
+				gssize bytes_read = g_input_stream_read(data, buffer, IMAGE_LOADER_BUFFER_SIZE, image_loader_cancellable, error_pointer);
+				if(bytes_read == 0) {
+					// All OK, finish the image loader
+					gdk_pixbuf_loader_close(loader, error_pointer);
+					pixbuf_animation = gdk_pixbuf_loader_get_animation(loader);
+					if(pixbuf_animation != NULL) {
+						g_object_ref(pixbuf_animation); // see above
+					}
+					break;
 				}
-				break;
+				if(bytes_read == -1) {
+					// Error. Handle this below.
+					gdk_pixbuf_loader_close(loader, NULL);
+					break;
+				}
+				// In all other cases, write to image loader
+				if(!gdk_pixbuf_loader_write(loader, buffer, bytes_read, error_pointer)) {
+					// In case of an error, abort.
+					break;
+				}
 			}
-			if(bytes_read == -1) {
-				// Error. Handle this below.
-				gdk_pixbuf_loader_close(loader, NULL);
-				break;
-			}
-			// In all other cases, write to image loader
-			if(!gdk_pixbuf_loader_write(loader, buffer, bytes_read, error_pointer)) {
-				// In case of an error, abort.
-				break;
-			}
+			g_free(buffer);
+			g_object_unref(loader);
+		#endif
+
+		if(pixbuf_animation == NULL) {
+			return;
 		}
-		g_free(buffer);
-		g_object_unref(loader);
-	#endif
 
-	if(pixbuf_animation == NULL) {
-		return;
-	}
-
-	if(!gdk_pixbuf_animation_is_static_image(pixbuf_animation)) {
-		if(private->pixbuf_animation != NULL) {
-			g_object_unref(private->pixbuf_animation);
+		if(!gdk_pixbuf_animation_is_static_image(pixbuf_animation)) {
+			if(private->pixbuf_animation != NULL) {
+				g_object_unref(private->pixbuf_animation);
+			}
+			private->pixbuf_animation = g_object_ref(pixbuf_animation);
+			file->file_flags |= FILE_FLAGS_ANIMATION;
 		}
-		private->pixbuf_animation = g_object_ref(pixbuf_animation);
-		file->file_flags |= FILE_FLAGS_ANIMATION;
-	}
-	else {
-		file->file_flags &= ~FILE_FLAGS_ANIMATION;
-	}
+		else {
+			file->file_flags &= ~FILE_FLAGS_ANIMATION;
+		}
 
-	GdkPixbuf *pixbuf = g_object_ref(gdk_pixbuf_animation_get_static_image(pixbuf_animation));
-	g_object_unref(pixbuf_animation);
+		pixbuf = g_object_ref(gdk_pixbuf_animation_get_static_image(pixbuf_animation));
+		g_object_unref(pixbuf_animation);
+	}
 
 	if(pixbuf != NULL) {
 		GdkPixbuf *new_pixbuf = gdk_pixbuf_apply_embedded_orientation(pixbuf);
